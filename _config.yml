@@ -1,0 +1,5 @@
+title: Airline Simulator Calculator
+description: Route distance, block time and weekly-flights calculator for The Airline Simulator
+theme: jekyll-theme-minimal
+exclude:
+  - README.md
