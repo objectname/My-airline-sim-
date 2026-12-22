@@ -1,14 +1,8 @@
 "use strict";
 
 /*
-  Keep this file in the same folder as index.html and airports-2.csv.
-
-  This version:
-  - Reads airport type/class from the CSV.
-  - Ignores heliports, closed airports, and seaplane bases.
-  - Keeps small, medium, and large airports.
-  - Supports the Airport B type filter and result-count picker, if
-    #airport-b-type and #airport-b-result-count exist in index.html.
+  Keep this file in the same folder as index.html, site.css, calibration.js
+  and airports.csv. Serve over HTTP (GitHub Pages or a local server).
 */
 
 const CSV_FILE = "airports.csv";
@@ -20,109 +14,52 @@ const SEARCH_RESULT_LIMIT = 75;
 const AIRPORT_MATCH_TOLERANCE_KM = 100;
 const DEFAULT_AIRPORT_MATCH_LIMIT = 10;
 
-const EXCLUDED_AIRPORT_TYPES = new Set([
-  "heliport",
-  "closed",
-  "seaplanebase"
-]);
+const EXCLUDED_AIRPORT_TYPES = new Set(["heliport", "closed", "seaplanebase"]);
 
 let airports = [];
 let routeLayer = null;
 
-const airportState = {
-  origin: null,
-  destination: null
-};
+const airportState = { origin: null, destination: null };
 
-const dataStatus = document.getElementById("data-status");
-const dataStatusText = document.getElementById("data-status-text");
+const $ = (id) => document.getElementById(id);
 
-const originInput = document.getElementById("origin-input");
-const destinationInput = document.getElementById("destination-input");
+const dataStatus = $("data-status");
+const dataStatusText = $("data-status-text");
+const originInput = $("origin-input");
+const destinationInput = $("destination-input");
+const originResults = $("origin-results");
+const destinationResults = $("destination-results");
+const originClearButton = $("origin-clear-btn");
+const destinationClearButton = $("destination-clear-btn");
+const swapButton = $("swap-route-btn");
+const turnoverButton = $("turnover-btn");
+const distanceDisplay = $("distance-display");
+const timeDisplay = $("time-display");
+const turnaroundDisplay = $("turnaround-display");
+const totalBlockDisplay = $("total-block-display");
+const solveDistanceInput = $("solve-dist-input");
+const solveTimeInput = $("solve-time-input");
+const solveTimeOutput = $("solve-time-output");
+const solveDistanceOutput = $("solve-dist-output");
+const airportFinderDistanceInput = $("airport-finder-distance");
+const airportFinderButton = $("airport-finder-btn");
+const airportFinderOutput = $("airport-finder-output");
+const airportBTypeSelect = $("airport-b-type");
+const airportBResultCountSelect = $("airport-b-result-count");
+const mapView = $("map-view");
 
-const originResults = document.getElementById("origin-results");
-const destinationResults = document.getElementById(
-  "destination-results"
-);
+/* ---------- Maps ---------- */
 
-const originClearButton = document.getElementById(
-  "origin-clear-btn"
-);
-
-const destinationClearButton = document.getElementById(
-  "destination-clear-btn"
-);
-
-const swapButton = document.getElementById("swap-route-btn");
-const turnoverButton = document.getElementById("turnover-btn");
-
-const distanceDisplay = document.getElementById("distance-display");
-const timeDisplay = document.getElementById("time-display");
-const turnaroundDisplay = document.getElementById(
-  "turnaround-display"
-);
-
-const totalBlockDisplay = document.getElementById(
-  "total-block-display"
-);
-
-const solveDistanceInput = document.getElementById(
-  "solve-dist-input"
-);
-
-const solveTimeInput = document.getElementById(
-  "solve-time-input"
-);
-
-const solveTimeOutput = document.getElementById(
-  "solve-time-output"
-);
-
-const solveDistanceOutput = document.getElementById(
-  "solve-dist-output"
-);
-
-const airportFinderDistanceInput = document.getElementById(
-  "airport-finder-distance"
-);
-
-const airportFinderButton = document.getElementById(
-  "airport-finder-btn"
-);
-
-const airportFinderOutput = document.getElementById(
-  "airport-finder-output"
-);
-
-const airportBTypeSelect = document.getElementById(
-  "airport-b-type"
-);
-
-const airportBResultCountSelect = document.getElementById(
-  "airport-b-result-count"
-);
-
-
-const mapView = document.getElementById("map-view");
-const cesiumContainer = document.getElementById("cesiumContainer");
-
-const map = L.map("map", {
-  worldCopyJump: true
-}).setView([20, 0], 2);
+const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
 
 const openStreetMap = L.tileLayer(
   "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-  {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap contributors"
-  }
+  { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }
 );
 
 const satelliteMap = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-  {
-    attribution: "Tiles &copy; Esri"
-  }
+  { attribution: "Tiles &copy; Esri" }
 );
 
 const baseGlobeLayer = L.layerGroup();
@@ -135,23 +72,19 @@ const layerControl = L.control
     {
       "Basic Globe": baseGlobeLayer,
       "Satellite Globe": satelliteGlobeLayer,
-      "Basic map" : openStreetMap,
+      "Basic map": openStreetMap,
       "Satellite map": satelliteMap
     },
     null,
-    {
-      position: "topright"
-    }
+    { position: "topright" }
   )
   .addTo(map);
 mapView.appendChild(layerControl.getContainer().parentElement);
 
 const markerGroup = L.layerGroup().addTo(map);
 
-
 let cesiumViewer = null;
 let globeVisible = false;
-let activeMapMode = "satellite-map";
 let cesiumImageryMode = "base";
 let cesiumOriginEntity = null;
 let cesiumDestinationEntity = null;
@@ -162,7 +95,7 @@ function createCesiumViewer() {
     return cesiumViewer;
   }
 
-  const options = {
+  cesiumViewer = new Cesium.Viewer("cesiumContainer", {
     animation: false,
     baseLayerPicker: false,
     navigationHelpButton: false,
@@ -175,19 +108,16 @@ function createCesiumViewer() {
     selectionIndicator: true,
     shouldAnimate: false,
     requestRenderMode: true,
-    maximumRenderTimeChange: Infinity
-  };
+    maximumRenderTimeChange: Infinity,
+    baseLayer: new Cesium.ImageryLayer(
+      new Cesium.OpenStreetMapImageryProvider({
+        url: "https://tile.openstreetmap.org/"
+      })
+    )
+  });
 
-  options.baseLayer = new Cesium.ImageryLayer(
-    new Cesium.OpenStreetMapImageryProvider({
-      url: "https://tile.openstreetmap.org/"
-    })
-  );
-
-  cesiumViewer = new Cesium.Viewer("cesiumContainer", options);
   cesiumViewer.scene.globe.enableLighting = false;
   cesiumViewer.scene.globe.showGroundAtmosphere = true;
-  cesiumViewer.scene.requestRender();
 
   cesiumViewer.camera.setView({
     destination: Cesium.Cartesian3.fromDegrees(114.1694, 22.3193, 18000000),
@@ -198,6 +128,7 @@ function createCesiumViewer() {
     }
   });
 
+  cesiumViewer.scene.requestRender();
   return cesiumViewer;
 }
 
@@ -206,15 +137,16 @@ function setCesiumImagery(mode) {
     return;
   }
 
-  const provider = mode === "satellite"
-    ? new Cesium.UrlTemplateImageryProvider({
-        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        maximumLevel: 19,
-        tilingScheme: new Cesium.WebMercatorTilingScheme()
-      })
-    : new Cesium.OpenStreetMapImageryProvider({
-        url: "https://tile.openstreetmap.org/"
-      });
+  const provider =
+    mode === "satellite"
+      ? new Cesium.UrlTemplateImageryProvider({
+          url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          maximumLevel: 19,
+          tilingScheme: new Cesium.WebMercatorTilingScheme()
+        })
+      : new Cesium.OpenStreetMapImageryProvider({
+          url: "https://tile.openstreetmap.org/"
+        });
 
   cesiumViewer.imageryLayers.removeAll();
   cesiumViewer.imageryLayers.addImageryProvider(provider);
@@ -222,21 +154,52 @@ function setCesiumImagery(mode) {
   cesiumViewer.scene.requestRender();
 }
 
+function airportPopupHtml(airport) {
+  return (
+    `<strong>${escapeHtml(airport.city)}</strong><br>` +
+    `${escapeHtml(airport.name)}<br>` +
+    `${escapeHtml(airport.iata)} / ${escapeHtml(airport.icao)}`
+  );
+}
+
+function cesiumAirportEntity(label, airport, color) {
+  return cesiumViewer.entities.add({
+    name: `Airport ${label}: ${airport.iata}`,
+    description: airportPopupHtml(airport),
+    position: Cesium.Cartesian3.fromDegrees(airport.lon, airport.lat, 500),
+    point: {
+      pixelSize: 11,
+      color,
+      outlineColor: Cesium.Color.BLACK,
+      outlineWidth: 2,
+      disableDepthTestDistance: Number.POSITIVE_INFINITY
+    },
+    label: {
+      text: `${label}: ${airport.iata}`,
+      font: "bold 13px sans-serif",
+      fillColor: color,
+      outlineColor: Cesium.Color.BLACK,
+      outlineWidth: 3,
+      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      pixelOffset: new Cesium.Cartesian2(0, -24),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY
+    }
+  });
+}
+
 function updateCesiumRoute(origin, destination) {
   if (!cesiumViewer) {
     return;
   }
 
-  if (cesiumOriginEntity) {
-    cesiumViewer.entities.remove(cesiumOriginEntity);
-  }
-
-  if (cesiumDestinationEntity) {
-    cesiumViewer.entities.remove(cesiumDestinationEntity);
-  }
-
-  if (cesiumRouteEntity) {
-    cesiumViewer.entities.remove(cesiumRouteEntity);
+  for (const entity of [
+    cesiumOriginEntity,
+    cesiumDestinationEntity,
+    cesiumRouteEntity
+  ]) {
+    if (entity) {
+      cesiumViewer.entities.remove(entity);
+    }
   }
 
   cesiumOriginEntity = null;
@@ -248,59 +211,8 @@ function updateCesiumRoute(origin, destination) {
     return;
   }
 
-  function description(airport) {
-    return (
-      `<strong>${escapeHtml(airport.city)}</strong><br>` +
-      `${escapeHtml(airport.name)}<br>` +
-      `${escapeHtml(airport.iata)} / ${escapeHtml(airport.icao)}`
-    );
-  }
-
-  cesiumOriginEntity = cesiumViewer.entities.add({
-    name: `Airport A: ${origin.iata}`,
-    description: description(origin),
-    position: Cesium.Cartesian3.fromDegrees(origin.lon, origin.lat, 500),
-    point: {
-      pixelSize: 11,
-      color: Cesium.Color.LIME,
-      outlineColor: Cesium.Color.BLACK,
-      outlineWidth: 2,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY
-    },
-    label: {
-      text: `A: ${origin.iata}`,
-      font: "bold 13px sans-serif",
-      fillColor: Cesium.Color.LIME,
-      outlineColor: Cesium.Color.BLACK,
-      outlineWidth: 3,
-      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      pixelOffset: new Cesium.Cartesian2(0, -24),
-      disableDepthTestDistance: Number.POSITIVE_INFINITY
-    }
-  });
-
-  cesiumDestinationEntity = cesiumViewer.entities.add({
-    name: `Airport B: ${destination.iata}`,
-    description: description(destination),
-    position: Cesium.Cartesian3.fromDegrees(destination.lon, destination.lat, 500),
-    point: {
-      pixelSize: 11,
-      color: Cesium.Color.CYAN,
-      outlineColor: Cesium.Color.BLACK,
-      outlineWidth: 2,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY
-    },
-    label: {
-      text: `B: ${destination.iata}`,
-      font: "bold 13px sans-serif",
-      fillColor: Cesium.Color.CYAN,
-      outlineColor: Cesium.Color.BLACK,
-      outlineWidth: 3,
-      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      pixelOffset: new Cesium.Cartesian2(0, -24),
-      disableDepthTestDistance: Number.POSITIVE_INFINITY
-    }
-  });
+  cesiumOriginEntity = cesiumAirportEntity("A", origin, Cesium.Color.LIME);
+  cesiumDestinationEntity = cesiumAirportEntity("B", destination, Cesium.Color.CYAN);
 
   cesiumRouteEntity = cesiumViewer.entities.add({
     name: `${origin.iata} to ${destination.iata}`,
@@ -331,7 +243,6 @@ function updateCesiumRoute(origin, destination) {
 }
 
 function setMapMode(mode) {
-  activeMapMode = mode;
   globeVisible = mode === "base-globe" || mode === "satellite-globe";
   mapView.classList.toggle("globe-visible", globeVisible);
 
@@ -361,25 +272,20 @@ map.on("baselayerchange", (event) => {
   }
 });
 
+/* ---------- Status and CSV parsing ---------- */
+
 function setStatus(message, mode = "loading") {
   dataStatus.classList.remove("ready", "error");
 
-  if (mode === "ready") {
-    dataStatus.classList.add("ready");
-  }
-
-  if (mode === "error") {
-    dataStatus.classList.add("error");
+  if (mode === "ready" || mode === "error") {
+    dataStatus.classList.add(mode);
   }
 
   dataStatusText.textContent = message;
 }
 
 function normalizeHeader(header) {
-  return String(header)
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
+  return String(header).trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 function normalizeSearchText(value) {
@@ -400,21 +306,16 @@ function normalizeAirportType(value) {
     "small": "smallairport",
     "small airport": "smallairport",
     "smallairport": "smallairport",
-
     "medium": "mediumairport",
     "medium airport": "mediumairport",
     "mediumairport": "mediumairport",
-
     "large": "largeairport",
     "large airport": "largeairport",
     "largeairport": "largeairport",
-
     "heliport": "heliport",
-
     "seaplane": "seaplanebase",
     "seaplane base": "seaplanebase",
     "seaplanebase": "seaplanebase",
-
     "closed": "closed"
   };
 
@@ -423,9 +324,9 @@ function normalizeAirportType(value) {
 
 function airportTypeLabel(type) {
   const labels = {
-    "smallairport": "Small airport",
-    "mediumairport": "Medium airport",
-    "largeairport": "Large airport"
+    smallairport: "Small airport",
+    mediumairport: "Medium airport",
+    largeairport: "Large airport"
   };
 
   return labels[type] || type;
@@ -435,9 +336,7 @@ function findHeaderIndex(headers, possibleNames) {
   const normalizedHeaders = headers.map(normalizeHeader);
 
   for (const possibleName of possibleNames) {
-    const index = normalizedHeaders.indexOf(
-      normalizeHeader(possibleName)
-    );
+    const index = normalizedHeaders.indexOf(normalizeHeader(possibleName));
 
     if (index !== -1) {
       return index;
@@ -456,9 +355,9 @@ function parseCsvLine(line) {
     const character = line[index];
     const nextCharacter = line[index + 1];
 
-    if (character === "\"") {
-      if (insideQuotes && nextCharacter === "\"") {
-        value += "\"";
+    if (character === '"') {
+      if (insideQuotes && nextCharacter === '"') {
+        value += '"';
         index++;
       } else {
         insideQuotes = !insideQuotes;
@@ -472,7 +371,6 @@ function parseCsvLine(line) {
   }
 
   values.push(value.trim());
-
   return values;
 }
 
@@ -488,64 +386,26 @@ function parseAirportCsv(csvText) {
 
   const headers = parseCsvLine(lines[0]);
 
-  const iataIndex = findHeaderIndex(headers, [
-    "iata",
-    "iata_code",
-    "iata code"
-  ]);
-
+  const iataIndex = findHeaderIndex(headers, ["iata", "iata_code", "iata code"]);
   const icaoIndex = findHeaderIndex(headers, [
-    "icao",
-    "icao_code",
-    "icao code",
-    "gps_code",
-    "gps code",
-    "ident"
+    "icao", "icao_code", "icao code", "gps_code", "gps code", "ident"
   ]);
-
-  const nameIndex = findHeaderIndex(headers, [
-    "name",
-    "airport_name",
-    "airport name"
-  ]);
-
+  const nameIndex = findHeaderIndex(headers, ["name", "airport_name", "airport name"]);
   const cityIndex = findHeaderIndex(headers, [
-    "city",
-    "municipality",
-    "served_city",
-    "served city"
+    "city", "municipality", "served_city", "served city"
   ]);
-
   const typeIndex = findHeaderIndex(headers, [
-    "type",
-    "airport_type",
-    "airport type",
-    "facility_type",
-    "facility type",
-    "classification",
-    "class"
+    "type", "airport_type", "airport type", "facility_type",
+    "facility type", "classification", "class"
   ]);
-
   const latitudeIndex = findHeaderIndex(headers, [
-    "latitude",
-    "latitude_deg",
-    "latitude deg",
-    "lat"
+    "latitude", "latitude_deg", "latitude deg", "lat"
   ]);
-
   const longitudeIndex = findHeaderIndex(headers, [
-    "longitude",
-    "longitude_deg",
-    "longitude deg",
-    "lon",
-    "lng"
+    "longitude", "longitude_deg", "longitude deg", "lon", "lng"
   ]);
 
-  if (
-    nameIndex === -1 ||
-    latitudeIndex === -1 ||
-    longitudeIndex === -1
-  ) {
+  if (nameIndex === -1 || latitudeIndex === -1 || longitudeIndex === -1) {
     throw new Error(
       "CSV headers must include airport name, latitude, and longitude."
     );
@@ -556,27 +416,13 @@ function parseAirportCsv(csvText) {
 
   for (let rowNumber = 1; rowNumber < lines.length; rowNumber++) {
     const row = parseCsvLine(lines[rowNumber]);
+    const cell = (index) => (index >= 0 ? String(row[index] || "").trim() : "");
 
-    const iata =
-      iataIndex >= 0
-        ? String(row[iataIndex] || "").trim()
-        : "";
-
-    const icao =
-      icaoIndex >= 0
-        ? String(row[icaoIndex] || "").trim()
-        : "";
-
-    const name = String(row[nameIndex] || "").trim();
-
-    const city =
-      cityIndex >= 0
-        ? String(row[cityIndex] || "").trim()
-        : "";
-
-    const type = normalizeAirportType(
-      typeIndex >= 0 ? row[typeIndex] : "unknown"
-    );
+    const iata = cell(iataIndex);
+    const icao = cell(icaoIndex);
+    const name = cell(nameIndex);
+    const city = cell(cityIndex);
+    const type = normalizeAirportType(typeIndex >= 0 ? row[typeIndex] : "unknown");
 
     const latitude = Number(row[latitudeIndex]);
     const longitude = Number(row[longitudeIndex]);
@@ -589,21 +435,11 @@ function parseAirportCsv(csvText) {
       longitude >= -180 &&
       longitude <= 180;
 
-    const hasAirportCode = Boolean(iata || icao);
-
-    if (
-      !name ||
-      !validCoordinates ||
-      EXCLUDED_AIRPORT_TYPES.has(type)
-    ) {
+    if (!name || !validCoordinates || EXCLUDED_AIRPORT_TYPES.has(type)) {
       continue;
     }
 
-    const uniqueKey = [
-      iata || icao || name,
-      latitude,
-      longitude
-    ].join("|");
+    const uniqueKey = [iata || icao || name, latitude, longitude].join("|");
 
     if (duplicateKeys.has(uniqueKey)) {
       continue;
@@ -624,12 +460,7 @@ function parseAirportCsv(csvText) {
 
   return parsedAirports.sort((airportA, airportB) => {
     const byCity = airportA.city.localeCompare(airportB.city);
-
-    if (byCity !== 0) {
-      return byCity;
-    }
-
-    return airportA.name.localeCompare(airportB.name);
+    return byCity !== 0 ? byCity : airportA.name.localeCompare(airportB.name);
   });
 }
 
@@ -637,24 +468,16 @@ async function loadAirportDatabase() {
   setStatus(`Loading ${CSV_FILE}…`);
 
   try {
-    const response = await fetch(CSV_FILE, {
-      cache: "no-store"
-    });
+    const response = await fetch(CSV_FILE, { cache: "no-store" });
 
     if (!response.ok) {
-      throw new Error(
-        `Could not load ${CSV_FILE}: HTTP ${response.status}.`
-      );
+      throw new Error(`Could not load ${CSV_FILE}: HTTP ${response.status}.`);
     }
 
-    const csvText = await response.text();
-
-    airports = parseAirportCsv(csvText);
+    airports = parseAirportCsv(await response.text());
 
     if (airports.length === 0) {
-      throw new Error(
-        "No valid searchable airport records were found."
-      );
+      throw new Error("No valid searchable airport records were found.");
     }
 
     enableInterface();
@@ -670,28 +493,29 @@ async function loadAirportDatabase() {
     console.error(error);
 
     setStatus(
-      `${error.message} Use a local server and confirm ${CSV_FILE} is in the same folder as index.html.`,
+      `${error.message} Open the site through its web address or a local ` +
+        `server, and keep ${CSV_FILE} in the same folder as index.html.`,
       "error"
     );
   }
 }
 
 function enableInterface() {
-  originInput.disabled = false;
-  destinationInput.disabled = false;
+  for (const control of [
+    originInput,
+    destinationInput,
+    originClearButton,
+    destinationClearButton,
+    swapButton,
+    turnoverButton,
+    airportFinderButton
+  ]) {
+    control.disabled = false;
+  }
 
-  originClearButton.disabled = false;
-  destinationClearButton.disabled = false;
-
-  swapButton.disabled = false;
-  turnoverButton.disabled = false;
-  airportFinderButton.disabled = false;
-
-  originInput.placeholder =
-    "Search city, IATA, ICAO, or airport";
-
-  destinationInput.placeholder =
-    "Search city, IATA, ICAO, or airport";
+  const placeholder = "Search city, IATA, ICAO, or airport";
+  originInput.placeholder = placeholder;
+  destinationInput.placeholder = placeholder;
 }
 
 function populateAirportTypeFilter() {
@@ -699,15 +523,7 @@ function populateAirportTypeFilter() {
     return;
   }
 
-  const allowedTypes = [
-    "largeairport",
-    "mediumairport",
-    "smallairport"
-  ];
-
-  const presentTypes = new Set(
-    airports.map((airport) => airport.type)
-  );
+  const presentTypes = new Set(airports.map((airport) => airport.type));
 
   airportBTypeSelect.replaceChildren();
 
@@ -716,7 +532,7 @@ function populateAirportTypeFilter() {
   allOption.textContent = "All airport sizes";
   airportBTypeSelect.appendChild(allOption);
 
-  for (const type of allowedTypes) {
+  for (const type of ["largeairport", "mediumairport", "smallairport"]) {
     if (!presentTypes.has(type)) {
       continue;
     }
@@ -728,11 +544,10 @@ function populateAirportTypeFilter() {
   }
 }
 
+/* ---------- Airport search ---------- */
+
 function airportLabel(airport) {
-  return (
-    `${airport.city} (${airport.iata}/${airport.icao}) — ` +
-    airport.name
-  );
+  return `${airport.city} (${airport.iata}/${airport.icao}) — ${airport.name}`;
 }
 
 function airportSearchText(airport) {
@@ -762,25 +577,20 @@ function findAirports(query) {
     const iata = normalizeSearchText(airport.iata);
     const icao = normalizeSearchText(airport.icao);
     const city = normalizeSearchText(airport.city);
-    const text = airportSearchText(airport);
 
-    if (
-      iata.startsWith(normalizedQuery) ||
-      icao.startsWith(normalizedQuery)
-    ) {
+    if (iata.startsWith(normalizedQuery) || icao.startsWith(normalizedQuery)) {
       codeMatches.push(airport);
     } else if (city.startsWith(normalizedQuery)) {
       cityMatches.push(airport);
-    } else if (text.includes(normalizedQuery)) {
+    } else if (airportSearchText(airport).includes(normalizedQuery)) {
       textMatches.push(airport);
     }
   }
 
-  return [
-    ...codeMatches,
-    ...cityMatches,
-    ...textMatches
-  ].slice(0, SEARCH_RESULT_LIMIT);
+  return [...codeMatches, ...cityMatches, ...textMatches].slice(
+    0,
+    SEARCH_RESULT_LIMIT
+  );
 }
 
 function escapeHtml(value) {
@@ -793,10 +603,7 @@ function escapeHtml(value) {
 }
 
 function escapeRegExp(value) {
-  return String(value).replace(
-    /[.*+?^${}()|[\]\\]/g,
-    "\\$&"
-  );
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function highlightMatch(text, query) {
@@ -807,25 +614,15 @@ function highlightMatch(text, query) {
     return safeText;
   }
 
-  const expression = new RegExp(
-    `(${escapeRegExp(cleanQuery)})`,
-    "ig"
-  );
-
+  const expression = new RegExp(`(${escapeRegExp(cleanQuery)})`, "ig");
   return safeText.replace(expression, "<mark>$1</mark>");
 }
 
 function createAirportPicker(type) {
-  const input =
-    type === "origin" ? originInput : destinationInput;
-
-  const resultList =
-    type === "origin" ? originResults : destinationResults;
-
+  const input = type === "origin" ? originInput : destinationInput;
+  const resultList = type === "origin" ? originResults : destinationResults;
   const clearButton =
-    type === "origin"
-      ? originClearButton
-      : destinationClearButton;
+    type === "origin" ? originClearButton : destinationClearButton;
 
   let matches = [];
   let highlightedIndex = -1;
@@ -842,19 +639,14 @@ function createAirportPicker(type) {
 
     if (matches.length === 0) {
       const emptyMessage = document.createElement("div");
-
       emptyMessage.className = "airport-empty";
-      emptyMessage.textContent =
-        "No eligible airport matches that search.";
-
+      emptyMessage.textContent = "No eligible airport matches that search.";
       resultList.appendChild(emptyMessage);
       setExpanded(true);
-
       return;
     }
 
-    for (let index = 0; index < matches.length; index++) {
-      const airport = matches[index];
+    matches.forEach((airport, index) => {
       const option = document.createElement("div");
 
       option.className = "airport-option";
@@ -865,12 +657,10 @@ function createAirportPicker(type) {
         <span class="airport-option-code">
           ${highlightMatch(airport.iata, query)}
         </span>
-
         <span>
           <span class="airport-option-main">
             ${highlightMatch(airport.city, query)}
           </span>
-
           <span class="airport-option-detail">
             ${highlightMatch(airport.name, query)}
             · ${highlightMatch(airport.icao, query)}
@@ -885,30 +675,20 @@ function createAirportPicker(type) {
       });
 
       resultList.appendChild(option);
-    }
+    });
 
     setExpanded(true);
   }
 
   function updateKeyboardHighlight() {
-    const options = resultList.querySelectorAll(
-      ".airport-option"
-    );
-
-    options.forEach((option, index) => {
+    resultList.querySelectorAll(".airport-option").forEach((option, index) => {
       const active = index === highlightedIndex;
 
       option.classList.toggle("active", active);
 
       if (active) {
-        input.setAttribute(
-          "aria-activedescendant",
-          `${type}-option-${index}`
-        );
-
-        option.scrollIntoView({
-          block: "nearest"
-        });
+        input.setAttribute("aria-activedescendant", `${type}-option-${index}`);
+        option.scrollIntoView({ block: "nearest" });
       }
     });
 
@@ -919,20 +699,16 @@ function createAirportPicker(type) {
 
   function selectAirport(airport) {
     airportState[type] = airport;
-
     input.value = airportLabel(airport);
     input.classList.remove("invalid");
-
     setExpanded(false);
     updateRoute();
   }
 
   function clearAirport() {
     airportState[type] = null;
-
     input.value = "";
     input.classList.remove("invalid");
-
     setExpanded(false);
     updateRoute();
   }
@@ -953,33 +729,17 @@ function createAirportPicker(type) {
   input.addEventListener("keydown", (event) => {
     const listOpen = resultList.classList.contains("open");
 
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
 
       if (!listOpen) {
         renderResults(input.value);
       }
 
-      highlightedIndex = Math.min(
-        highlightedIndex + 1,
-        matches.length - 1
-      );
-
-      updateKeyboardHighlight();
-      return;
-    }
-
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-
-      if (!listOpen) {
-        renderResults(input.value);
-      }
-
-      highlightedIndex = Math.max(
-        highlightedIndex - 1,
-        0
-      );
+      highlightedIndex =
+        event.key === "ArrowDown"
+          ? Math.min(highlightedIndex + 1, matches.length - 1)
+          : Math.max(highlightedIndex - 1, 0);
 
       updateKeyboardHighlight();
       return;
@@ -988,10 +748,7 @@ function createAirportPicker(type) {
     if (event.key === "Enter") {
       event.preventDefault();
 
-      if (
-        highlightedIndex >= 0 &&
-        matches[highlightedIndex]
-      ) {
+      if (highlightedIndex >= 0 && matches[highlightedIndex]) {
         selectAirport(matches[highlightedIndex]);
         return;
       }
@@ -1003,12 +760,11 @@ function createAirportPicker(type) {
 
       const normalizedInput = normalizeSearchText(input.value);
 
-      const exactCodeMatch = airports.find((airport) => {
-        return (
+      const exactCodeMatch = airports.find(
+        (airport) =>
           normalizeSearchText(airport.iata) === normalizedInput ||
           normalizeSearchText(airport.icao) === normalizedInput
-        );
-      });
+      );
 
       if (exactCodeMatch) {
         selectAirport(exactCodeMatch);
@@ -1045,10 +801,7 @@ function createAirportPicker(type) {
     renderResults("");
   });
 
-  return {
-    selectAirport,
-    clearAirport
-  };
+  return { selectAirport, clearAirport };
 }
 
 const originPicker = createAirportPicker("origin");
@@ -1056,17 +809,12 @@ const destinationPicker = createAirportPicker("destination");
 
 function findAirportByIata(iataCode) {
   const normalizedIata = String(iataCode).toUpperCase();
-
-  return airports.find((airport) => {
-    return airport.iata.toUpperCase() === normalizedIata;
-  });
+  return airports.find((airport) => airport.iata.toUpperCase() === normalizedIata);
 }
 
 function setDefaultAirports() {
   const defaultOrigin =
-    findAirportByIata("HKG") ||
-    findAirportByIata("HND") ||
-    airports[0];
+    findAirportByIata("HKG") || findAirportByIata("HND") || airports[0];
 
   const defaultDestination =
     findAirportByIata("LHR") ||
@@ -1078,34 +826,23 @@ function setDefaultAirports() {
   destinationPicker.selectAirport(defaultDestination);
 }
 
+/* ---------- Distance and time ---------- */
+
 function toRadians(degrees) {
   return (degrees * Math.PI) / 180;
 }
 
-function calculateGreatCircleDistance(
-  lat1,
-  lon1,
-  lat2,
-  lon2
-) {
+function calculateGreatCircleDistance(lat1, lon1, lat2, lon2) {
   const phi1 = toRadians(lat1);
   const phi2 = toRadians(lat2);
-
   const deltaPhi = toRadians(lat2 - lat1);
   const deltaLambda = toRadians(lon2 - lon1);
 
   const a =
     Math.sin(deltaPhi / 2) ** 2 +
-    Math.cos(phi1) *
-      Math.cos(phi2) *
-      Math.sin(deltaLambda / 2) ** 2;
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) ** 2;
 
-  const c = 2 * Math.atan2(
-    Math.sqrt(a),
-    Math.sqrt(1 - a)
-  );
-
-  return EARTH_RADIUS_KM * c;
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function flightHoursFromDistance(distanceKm) {
@@ -1149,41 +886,19 @@ function distanceFromTargetBlockHours(targetHours) {
   }
 
   const distanceBands = [
-    {
-      minimum: 0,
-      maximum: 1500,
-      turnaroundHours: 1
-    },
-    {
-      minimum: 1500,
-      maximum: 4000,
-      turnaroundHours: 1.5
-    },
-    {
-      minimum: 4000,
-      maximum: 10000,
-      turnaroundHours: 2
-    },
-    {
-      minimum: 10000,
-      maximum: Infinity,
-      turnaroundHours: 2.5
-    }
+    { minimum: 0, maximum: 1500, turnaroundHours: 1 },
+    { minimum: 1500, maximum: 4000, turnaroundHours: 1.5 },
+    { minimum: 4000, maximum: 10000, turnaroundHours: 2 },
+    { minimum: 10000, maximum: Infinity, turnaroundHours: 2.5 }
   ];
 
   for (const band of distanceBands) {
-    const distance =
-      (targetHours - band.turnaroundHours) *
-      SPEED_KMH;
+    const distance = (targetHours - band.turnaroundHours) * SPEED_KMH;
 
-    const validForBand =
+    if (
       distance >= band.minimum &&
-      (
-        band.maximum === Infinity ||
-        distance < band.maximum
-      );
-
-    if (validForBand) {
+      (band.maximum === Infinity || distance < band.maximum)
+    ) {
       return distance;
     }
   }
@@ -1197,20 +912,15 @@ function formatDuration(decimalHours) {
   }
 
   const totalMinutes = Math.round(decimalHours * 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
 
-  return `${hours}h ${minutes}m`;
+  return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`;
 }
 
-function getGeodesicPoints(
-  origin,
-  destination,
-  segments = 140
-) {
+/* ---------- Route drawing ---------- */
+
+function getGeodesicPoints(origin, destination, segments = 140) {
   const lat1 = toRadians(origin.lat);
   const lon1 = toRadians(origin.lon);
-
   const lat2 = toRadians(destination.lat);
   const lon2 = toRadians(destination.lon);
 
@@ -1219,9 +929,7 @@ function getGeodesicPoints(
     Math.asin(
       Math.sqrt(
         Math.sin((lat1 - lat2) / 2) ** 2 +
-          Math.cos(lat1) *
-            Math.cos(lat2) *
-            Math.sin((lon1 - lon2) / 2) ** 2
+          Math.cos(lat1) * Math.cos(lat2) * Math.sin((lon1 - lon2) / 2) ** 2
       )
     );
 
@@ -1233,37 +941,16 @@ function getGeodesicPoints(
 
   for (let index = 0; index <= segments; index++) {
     const fraction = index / segments;
+    const a = Math.sin((1 - fraction) * angularDistance) / Math.sin(angularDistance);
+    const b = Math.sin(fraction * angularDistance) / Math.sin(angularDistance);
 
-    const a =
-      Math.sin((1 - fraction) * angularDistance) /
-      Math.sin(angularDistance);
-
-    const b =
-      Math.sin(fraction * angularDistance) /
-      Math.sin(angularDistance);
-
-    const x =
-      a * Math.cos(lat1) * Math.cos(lon1) +
-      b * Math.cos(lat2) * Math.cos(lon2);
-
-    const y =
-      a * Math.cos(lat1) * Math.sin(lon1) +
-      b * Math.cos(lat2) * Math.sin(lon2);
-
-    const z =
-      a * Math.sin(lat1) +
-      b * Math.sin(lat2);
-
-    const latitude = Math.atan2(
-      z,
-      Math.sqrt(x ** 2 + y ** 2)
-    );
-
-    const longitude = Math.atan2(y, x);
+    const x = a * Math.cos(lat1) * Math.cos(lon1) + b * Math.cos(lat2) * Math.cos(lon2);
+    const y = a * Math.cos(lat1) * Math.sin(lon1) + b * Math.cos(lat2) * Math.sin(lon2);
+    const z = a * Math.sin(lat1) + b * Math.sin(lat2);
 
     points.push([
-      (latitude * 180) / Math.PI,
-      (longitude * 180) / Math.PI
+      (Math.atan2(z, Math.sqrt(x ** 2 + y ** 2)) * 180) / Math.PI,
+      (Math.atan2(y, x) * 180) / Math.PI
     ]);
   }
 
@@ -1277,26 +964,25 @@ function splitAtDateLine(points) {
     const point = points[index];
     const previousPoint = points[index - 1];
 
-    if (
-      previousPoint &&
-      Math.abs(point[1] - previousPoint[1]) > 180
-    ) {
+    if (previousPoint && Math.abs(point[1] - previousPoint[1]) > 180) {
       routeParts.push([]);
     }
 
     routeParts[routeParts.length - 1].push(point);
   }
 
-  return routeParts.filter((routePart) => {
-    return routePart.length > 0;
-  });
+  return routeParts.filter((routePart) => routePart.length > 0);
 }
 
 function resetRouteDisplay() {
-  distanceDisplay.textContent = "—";
-  timeDisplay.textContent = "—";
-  turnaroundDisplay.textContent = "—";
-  totalBlockDisplay.textContent = "—";
+  for (const element of [
+    distanceDisplay,
+    timeDisplay,
+    turnaroundDisplay,
+    totalBlockDisplay
+  ]) {
+    element.textContent = "—";
+  }
 }
 
 function updateRoute() {
@@ -1322,60 +1008,36 @@ function updateRoute() {
     destination.lon
   );
 
-  const flightHours = flightHoursFromDistance(distance);
-  const turnaroundHours = turnaroundHoursFromDistance(distance);
-  const totalBlockHours = totalBlockHoursFromDistance(distance);
-
-  distanceDisplay.textContent =
-    `${distance.toFixed(2)} km`;
-
-  timeDisplay.textContent =
-    formatDuration(flightHours);
-
-  turnaroundDisplay.textContent =
-    formatDuration(turnaroundHours);
-
-  totalBlockDisplay.textContent =
-    formatDuration(totalBlockHours);
-
-  const originMarker = L.marker([
-    origin.lat,
-    origin.lon
-  ]).bindPopup(
-    `<strong>${escapeHtml(origin.city)}</strong><br>` +
-    `${escapeHtml(origin.name)}<br>` +
-    `${escapeHtml(origin.iata)} / ${escapeHtml(origin.icao)}`
+  distanceDisplay.textContent = `${distance.toFixed(2)} km`;
+  timeDisplay.textContent = formatDuration(flightHoursFromDistance(distance));
+  turnaroundDisplay.textContent = formatDuration(
+    turnaroundHoursFromDistance(distance)
+  );
+  totalBlockDisplay.textContent = formatDuration(
+    totalBlockHoursFromDistance(distance)
   );
 
-  const destinationMarker = L.marker([
-    destination.lat,
-    destination.lon
-  ]).bindPopup(
-    `<strong>${escapeHtml(destination.city)}</strong><br>` +
-    `${escapeHtml(destination.name)}<br>` +
-    `${escapeHtml(destination.iata)} / ${escapeHtml(destination.icao)}`
+  markerGroup.addLayer(
+    L.marker([origin.lat, origin.lon]).bindPopup(airportPopupHtml(origin))
+  );
+  markerGroup.addLayer(
+    L.marker([destination.lat, destination.lon]).bindPopup(
+      airportPopupHtml(destination)
+    )
   );
 
-  markerGroup.addLayer(originMarker);
-  markerGroup.addLayer(destinationMarker);
+  updateCesiumRoute(origin, destination);
 
-
-updateCesiumRoute(origin, destination);
-
-  if (
-    origin.lat === destination.lat &&
-    origin.lon === destination.lon
-  ) {
+  if (origin.lat === destination.lat && origin.lon === destination.lon) {
     map.setView([origin.lat, origin.lon], 7);
     return;
   }
 
-  const points = getGeodesicPoints(origin, destination);
-  const routeParts = splitAtDateLine(points);
-
   routeLayer = L.layerGroup();
 
-  for (const routePart of routeParts) {
+  for (const routePart of splitAtDateLine(
+    getGeodesicPoints(origin, destination)
+  )) {
     L.polyline(routePart, {
       color: "#38bdf8",
       weight: 4,
@@ -1387,16 +1049,16 @@ updateCesiumRoute(origin, destination);
 
   routeLayer.addTo(map);
 
-  const bounds = L.latLngBounds([
-    [origin.lat, origin.lon],
-    [destination.lat, destination.lon]
-  ]);
-
-  map.fitBounds(bounds, {
-    padding: [55, 55],
-    maxZoom: 6
-  });
+  map.fitBounds(
+    L.latLngBounds([
+      [origin.lat, origin.lon],
+      [destination.lat, destination.lon]
+    ]),
+    { padding: [55, 55], maxZoom: 6 }
+  );
 }
+
+/* ---------- Airport B finder ---------- */
 
 function findAirportBMatches(
   originAirport,
@@ -1407,18 +1069,14 @@ function findAirportBMatches(
   const matches = [];
 
   for (const candidateAirport of airports) {
-    const sameCoordinates =
+    if (
       candidateAirport.lat === originAirport.lat &&
-      candidateAirport.lon === originAirport.lon;
-
-    if (sameCoordinates) {
+      candidateAirport.lon === originAirport.lon
+    ) {
       continue;
     }
 
-    if (
-      airportType !== "all" &&
-      candidateAirport.type !== airportType
-    ) {
+    if (airportType !== "all" && candidateAirport.type !== airportType) {
       continue;
     }
 
@@ -1429,9 +1087,7 @@ function findAirportBMatches(
       candidateAirport.lon
     );
 
-    const difference = Math.abs(
-      actualDistance - targetDistanceKm
-    );
+    const difference = Math.abs(actualDistance - targetDistanceKm);
 
     if (difference <= AIRPORT_MATCH_TOLERANCE_KM) {
       matches.push({
@@ -1443,13 +1099,11 @@ function findAirportBMatches(
   }
 
   return matches
-    .sort((matchA, matchB) => {
-      if (matchA.difference !== matchB.difference) {
-        return matchA.difference - matchB.difference;
-      }
-
-      return matchA.distance - matchB.distance;
-    })
+    .sort((matchA, matchB) =>
+      matchA.difference !== matchB.difference
+        ? matchA.difference - matchB.difference
+        : matchA.distance - matchB.distance
+    )
     .slice(0, resultLimit);
 }
 
@@ -1457,7 +1111,6 @@ function showAirportFinderMessage(message) {
   airportFinderOutput.replaceChildren();
 
   const messageElement = document.createElement("div");
-
   messageElement.className = "airport-finder-message";
   messageElement.textContent = message;
 
@@ -1469,15 +1122,11 @@ function renderAirportBMatches(matches, targetDistanceKm) {
 
   if (matches.length === 0) {
     showAirportFinderMessage(
-      `No eligible Airport B records were found between ` +
-      `${(
-        targetDistanceKm - AIRPORT_MATCH_TOLERANCE_KM
-      ).toFixed(0)} km and ` +
-      `${(
-        targetDistanceKm + AIRPORT_MATCH_TOLERANCE_KM
-      ).toFixed(0)} km from Airport A.`
+      "No eligible Airport B records were found between " +
+        `${(targetDistanceKm - AIRPORT_MATCH_TOLERANCE_KM).toFixed(0)} km and ` +
+        `${(targetDistanceKm + AIRPORT_MATCH_TOLERANCE_KM).toFixed(0)} km ` +
+        "from Airport A."
     );
-
     return;
   }
 
@@ -1489,25 +1138,16 @@ function renderAirportBMatches(matches, targetDistanceKm) {
     result.className = "airport-match";
 
     result.innerHTML = `
-      <span class="airport-match-code">
-        ${escapeHtml(airport.iata)}
-      </span>
-
+      <span class="airport-match-code">${escapeHtml(airport.iata)}</span>
       <span class="airport-match-details">
-        <span class="airport-match-city">
-          ${escapeHtml(airport.city)}
-        </span>
-
+        <span class="airport-match-city">${escapeHtml(airport.city)}</span>
         <span class="airport-match-name">
-          ${escapeHtml(airport.name)} ·
-          ${escapeHtml(airport.icao)}
+          ${escapeHtml(airport.name)} · ${escapeHtml(airport.icao)}
         </span>
-
         <span class="airport-match-name">
           ${escapeHtml(airportTypeLabel(airport.type))}
         </span>
       </span>
-
       <span class="airport-match-distance">
         ${match.distance.toFixed(0)} km<br>
         ±${match.difference.toFixed(0)}
@@ -1524,15 +1164,16 @@ function renderAirportBMatches(matches, targetDistanceKm) {
 
       showAirportFinderMessage(
         `${airport.city} (${airport.iata}) is now Airport B. ` +
-        `Actual distance from ${airportState.origin.city} ` +
-        `(${airportState.origin.iata}): ` +
-        `${match.distance.toFixed(2)} km.`
+          `Actual distance from ${airportState.origin.city} ` +
+          `(${airportState.origin.iata}): ${match.distance.toFixed(2)} km.`
       );
     });
 
     airportFinderOutput.appendChild(result);
   }
 }
+
+/* ---------- Events ---------- */
 
 swapButton.addEventListener("click", () => {
   const origin = airportState.origin;
@@ -1548,80 +1189,54 @@ swapButton.addEventListener("click", () => {
 
 turnoverButton.addEventListener("click", updateRoute);
 
-document
-  .getElementById("solve-time-btn")
-  .addEventListener("click", () => {
-    const distance = Number(solveDistanceInput.value);
+$("solve-time-btn").addEventListener("click", () => {
+  const distance = Number(solveDistanceInput.value);
 
-    if (!Number.isFinite(distance) || distance < 0) {
-      solveTimeOutput.textContent =
-        "Enter a valid distance of zero or greater.";
-
-      return;
-    }
-
-    const flightHours = flightHoursFromDistance(distance);
-    const turnaroundHours = turnaroundHoursFromDistance(distance);
-    const totalHours = totalBlockHoursFromDistance(distance);
-
-    solveTimeOutput.textContent =
-      `Flight: ${formatDuration(flightHours)} | ` +
-      `Turnaround: ${formatDuration(turnaroundHours)} | ` +
-      `Total: ${formatDuration(totalHours)}`;
-  });
-
-document
-  .getElementById("solve-dist-btn")
-  .addEventListener("click", () => {
-    const targetHours = Number(solveTimeInput.value);
-
-    if (!Number.isFinite(targetHours) || targetHours < 0) {
-      solveDistanceOutput.textContent =
-        "Enter a valid block time of zero or greater.";
-
-      return;
-    }
-
-    const distance = distanceFromTargetBlockHours(targetHours);
-
-    if (distance === null) {
-      solveDistanceOutput.textContent =
-        "No valid distance exists for that time under the current turnaround bands.";
-
-      return;
-    }
-
-    const turnaroundHours = turnaroundHoursFromDistance(distance);
-
-    solveDistanceOutput.textContent =
-      `${distance.toFixed(2)} km | ` +
-      `Turnaround: ${formatDuration(turnaroundHours)} | ` +
-      `Total: ${formatDuration(targetHours)}`;
-  });
-
-airportFinderButton.addEventListener("click", () => {
-  const originAirport = airportState.origin;
-
-  const targetDistanceKm = Number(
-    airportFinderDistanceInput.value
-  );
-
-  if (!originAirport) {
-    showAirportFinderMessage(
-      "Choose Airport A before searching for Airport B."
-    );
-
+  if (!Number.isFinite(distance) || distance < 0) {
+    solveTimeOutput.textContent = "Enter a valid distance of zero or greater.";
     return;
   }
 
-  if (
-    !Number.isFinite(targetDistanceKm) ||
-    targetDistanceKm < 0
-  ) {
-    showAirportFinderMessage(
-      "Enter a valid target distance in kilometres."
-    );
+  solveTimeOutput.textContent =
+    `Flight: ${formatDuration(flightHoursFromDistance(distance))} | ` +
+    `Turnaround: ${formatDuration(turnaroundHoursFromDistance(distance))} | ` +
+    `Total: ${formatDuration(totalBlockHoursFromDistance(distance))}`;
+});
 
+$("solve-dist-btn").addEventListener("click", () => {
+  const targetHours = Number(solveTimeInput.value);
+
+  if (!Number.isFinite(targetHours) || targetHours < 0) {
+    solveDistanceOutput.textContent =
+      "Enter a valid block time of zero or greater.";
+    return;
+  }
+
+  const distance = distanceFromTargetBlockHours(targetHours);
+
+  if (distance === null) {
+    solveDistanceOutput.textContent =
+      "No valid distance exists for that time under the current turnaround bands.";
+    return;
+  }
+
+  solveDistanceOutput.textContent =
+    `${distance.toFixed(2)} km | ` +
+    `Turnaround: ${formatDuration(turnaroundHoursFromDistance(distance))} | ` +
+    `Total: ${formatDuration(targetHours)}`;
+});
+
+airportFinderButton.addEventListener("click", () => {
+  const originAirport = airportState.origin;
+  const targetDistanceKm = Number(airportFinderDistanceInput.value);
+
+  if (!originAirport) {
+    showAirportFinderMessage("Choose Airport A before searching for Airport B.");
+    return;
+  }
+
+  if (!Number.isFinite(targetDistanceKm) || targetDistanceKm < 0) {
+    showAirportFinderMessage("Enter a valid target distance in kilometres.");
     return;
   }
 
@@ -1633,75 +1248,54 @@ airportFinderButton.addEventListener("click", () => {
     ? Number(airportBResultCountSelect.value)
     : DEFAULT_AIRPORT_MATCH_LIMIT;
 
-  const matches = findAirportBMatches(
-    originAirport,
-    targetDistanceKm,
-    selectedAirportType,
-    Number.isFinite(selectedResultLimit)
-      ? selectedResultLimit
-      : DEFAULT_AIRPORT_MATCH_LIMIT
+  renderAirportBMatches(
+    findAirportBMatches(
+      originAirport,
+      targetDistanceKm,
+      selectedAirportType,
+      Number.isFinite(selectedResultLimit)
+        ? selectedResultLimit
+        : DEFAULT_AIRPORT_MATCH_LIMIT
+    ),
+    targetDistanceKm
   );
-
-  renderAirportBMatches(matches, targetDistanceKm);
 });
 
-airportFinderDistanceInput.addEventListener(
-  "keydown",
-  (event) => {
+for (const [input, button] of [
+  [airportFinderDistanceInput, airportFinderButton],
+  [solveDistanceInput, $("solve-time-btn")],
+  [solveTimeInput, $("solve-dist-btn")]
+]) {
+  input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
-      airportFinderButton.click();
+      button.click();
     }
-  }
-);
-
-solveDistanceInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    document.getElementById("solve-time-btn").click();
-  }
-});
-
-solveTimeInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    document.getElementById("solve-dist-btn").click();
-  }
-});
+  });
+}
 
 document.addEventListener("click", (event) => {
-  const insideAirportPicker = event.target.closest(
-    ".airport-picker"
-  );
-
-  if (insideAirportPicker) {
+  if (event.target.closest(".airport-picker")) {
     return;
   }
 
   originResults.classList.remove("open");
   destinationResults.classList.remove("open");
-
   originInput.setAttribute("aria-expanded", "false");
   destinationInput.setAttribute("aria-expanded", "false");
 });
 
+function refreshMaps() {
+  map.invalidateSize();
 
-
-window.addEventListener("resize", () => {
-map.invalidateSize();
-
-if (cesiumViewer) {
-cesiumViewer.resize();
-cesiumViewer.scene.requestRender();
+  if (cesiumViewer) {
+    cesiumViewer.resize();
+    cesiumViewer.scene.requestRender();
+  }
 }
-});
 
+window.addEventListener("resize", refreshMaps);
 window.addEventListener("orientationchange", () => {
-window.setTimeout(() => {
-map.invalidateSize();
-
-if (cesiumViewer) {
-cesiumViewer.resize();
-cesiumViewer.scene.requestRender();
-}
-}, 250);
+  window.setTimeout(refreshMaps, 250);
 });
 
 loadAirportDatabase();

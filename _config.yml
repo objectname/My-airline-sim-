@@ -3,3 +3,5 @@ description: Route distance, block time and weekly-flights calculator for The Ai
 theme: jekyll-theme-minimal
 exclude:
   - README.md
+  - CALIBRATION.md
+  - .github
